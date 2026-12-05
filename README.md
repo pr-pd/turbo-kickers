@@ -5,7 +5,7 @@ Nessun server da gestire: funziona come sito statico (GitHub Pages) e i giocator
 
 ## Pubblicare su GitHub Pages
 
-1. Crea un repository e carica **tutti** i file di questa cartella (compresi `vendor/`, `config.js` e `.nojekyll`).
+1. Crea un repository e carica **tutti** i file di questa cartella (5 file, nessuna sottocartella).
 2. Repository → **Settings → Pages** → *Build and deployment*: **Deploy from a branch**, branch `main`, cartella `/ (root)`.
 3. Dopo un minuto il gioco è online su `https://TUO-UTENTE.github.io/NOME-REPO/`.
 
@@ -48,8 +48,8 @@ e indicarlo in `config.js` con `peer: { host: 'tuo-dominio', port: 443, path: '/
 ```
 index.html          il gioco (fisica, grafica, rete, interfaccia)
 config.js           impostazioni di rete opzionali
-vendor/peerjs.min.js  libreria PeerJS 1.5.4 (licenza MIT), inclusa per non dipendere da CDN
-.nojekyll           evita l'elaborazione Jekyll di GitHub Pages
+peerjs.min.js       libreria PeerJS 1.5.4 (licenza MIT), inclusa per non dipendere da CDN
+robots.txt          chiede ai crawler di non entrare
 ```
 
 ## Non indicizzabile da Google
