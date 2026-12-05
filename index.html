@@ -137,6 +137,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
     </div>
     <button class="primary go" id="bJoin">Entra o crea la stanza</button>
     <button class="sec solo" id="bSolo">Allenamento da solo</button>
+    <button class="sec solo" id="bCancel" style="display:none">Annulla</button>
     <div class="msg" id="msg"></div>
     <details>
       <summary>Comandi</summary>
@@ -1002,9 +1003,10 @@ function peerOpts(){
   return Object.assign({debug:0,config:{iceServers:NETCFG.iceServers||[
     {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'}]}},NETCFG.peer||{});
 }
-function PeerNet(code){
+function PeerNet(code,onSt){
   const hid=peerIdFor(code), opts=peerOpts();
-  let peer=null,conn=null,asHost=false,selfId='',dead=false,connected=false,lastSnap=0,migrating=false;
+  let peer=null,conn=null,asHost=false,selfId='',dead=false,connected=false,lastSnap=0,migrating=false,stage='';
+  const st=t=>{try{if(onSt)onSt(t);}catch(e){}};
   let entries=new Map(); const clients=new Map(), mine={}, connL=new Set(); let tSend=null,tWatch=null;
   const net={onDead:null};
   const setConn=c=>{if(connected!==c){connected=c;connL.forEach(f=>{try{f(c);}catch(e){}});}};
@@ -1013,7 +1015,7 @@ function PeerNet(code){
     return new Promise((res,rej)=>{
       let p,ok=false;
       try{p=id?new Peer(id,opts):new Peer(opts);}catch(e){rej({code:'peer'});return;}
-      const to=setTimeout(()=>{if(!ok){safe(p,'destroy');rej({code:'timeout'});}},9000);
+      const to=setTimeout(()=>{if(!ok){safe(p,'destroy');rej({code:'timeout'});}},8000);
       p.on('open',()=>{ok=true;clearTimeout(to);res(p);});
       p.on('error',err=>{if(ok)return;clearTimeout(to);safe(p,'destroy');rej({code:(err&&err.type)||'peer'});});
     });
@@ -1051,24 +1053,30 @@ function PeerNet(code){
   }
   function stopTimers(){clearInterval(tSend);clearInterval(tWatch);tSend=tWatch=null;}
   async function becomeHost(){
+    stage='signal';st('Contatto il server di connessione…');
     const p=await openPeer(hid);
+    if(dead){safe(p,'destroy');throw {code:'cancelled'};}
     peer=p;asHost=true;selfId=hid;conn=null;clients.clear();entries=new Map();
     p.on('connection',acceptClient);
     p.on('disconnected',()=>{if(!dead)safe(p,'reconnect');});
     startTimers();setConn(true);
   }
   async function becomeClient(){
+    stage='signal';st('Contatto il server di connessione…');
     const p=await openPeer(null);
+    if(dead){safe(p,'destroy');throw {code:'cancelled'};}
+    stage='link';st('Collegamento diretto con l\'host…');
     let c;
     try{
       c=await new Promise((res,rej)=>{
         const cn=p.connect(hid,{serialization:'json',reliable:false});
-        const to=setTimeout(()=>rej({code:'timeout'}),9000);
+        const to=setTimeout(()=>rej({code:'timeout'}),10000);
         cn.on('open',()=>{clearTimeout(to);res(cn);});
         cn.on('error',()=>{clearTimeout(to);rej({code:'conn'});});
         p.on('error',err=>{clearTimeout(to);rej({code:(err&&err.type)||'peer'});});
       });
     }catch(e){safe(p,'destroy');throw e;}
+    if(dead){safe(c,'close');safe(p,'destroy');throw {code:'cancelled'};}
     peer=p;conn=c;asHost=false;selfId=p.id;lastSnap=Date.now();
     c.on('data',m=>{
       if(m&&m.t==='s'&&m.ps&&typeof m.ps==='object'){
@@ -1097,15 +1105,16 @@ function PeerNet(code){
   }
   net.start=async function(){
     let last={code:'peer'};
-    for(let i=0;i<3&&!dead;i++){
+    for(let i=0;i<2&&!dead;i++){
       try{await becomeHost();return net;}catch(e){
         last=e;
-        if(e.code!=='unavailable-id'){ if(e.code==='timeout'||e.code==='network'||e.code==='server-error'||e.code==='socket-error'||e.code==='socket-closed')throw e; }
+        if(e.code==='unavailable-id')st('Stanza trovata: mi collego all\'host…');
+        if(e.code!=='unavailable-id'){ if(e.code==='timeout'||e.code==='network'||e.code==='server-error'||e.code==='socket-error'||e.code==='socket-closed')throw Object.assign({},e,{stage}); }
       }
-      try{await becomeClient();return net;}catch(e){last=e;if(e.code==='network'||e.code==='server-error'||e.code==='socket-error')throw e;}
+      try{await becomeClient();return net;}catch(e){last=e;if(e.code==='network'||e.code==='server-error'||e.code==='socket-error')throw Object.assign({},e,{stage});}
       await sleep(700+Math.random()*600);
     }
-    throw last;
+    throw Object.assign({},last,{stage});
   };
   net.peers=()=>{
     const out=[{peer:selfId||'self',isMe:true,sameTab:true,kind:'viewer',guest:false,presence:mine,updatedAt:Date.now()}];
@@ -1122,14 +1131,16 @@ function PeerNet(code){
   net.leave=async()=>{dead=true;stopTimers();safe(conn,'close');for(const cl of clients.values())safe(cl.conn,'close');safe(peer,'destroy');clients.clear();entries=new Map();};
   return net;
 }
-async function openTransport(code){
+async function openTransport(code,st,hook){
   if(IN_ARTIFACT){
     let room=null;try{room=await window.claude.use('room');}catch(e){}
     if(!room)throw {code:'no_room'};
     return await room.join(code);
   }
   if(typeof window.Peer!=='function')throw {code:'no_peerjs'};
-  return await PeerNet(code).start();
+  const net=PeerNet(code,st);
+  if(hook)hook(net);
+  return await net.start();
 }
 
 /* ================= FLUSSO MENU / STANZE ================= */
@@ -1146,16 +1157,20 @@ function enterSolo(){
   el.menu.style.display='none';bannerKey='';el.banner.innerHTML='';lobbySig='';pillSig='';
   $('#bLeave').textContent='Esci';
 }
-let joining=false;
+let joining=false,cancelled=false,pendingNet=null,cancelFn=null;
 async function enterRoom(){
   if(joining)return;
   const code=sanitizeCode($('#inCode').value);
   if(code.length<3){msg('Scegli un codice di almeno 3 caratteri (lettere, numeri, - _ .)');return;}
   $('#inCode').value=code;S.name=readName();
   try{localStorage.setItem('tk_code',code);}catch(e){}
-  joining=true;$('#bJoin').disabled=true;msg('Connessione alla stanza…',true);
+  joining=true;cancelled=false;pendingNet=null;$('#bJoin').disabled=true;$('#bCancel').style.display='block';
+  const t0=Date.now();let stText='Connessione alla stanza…';
+  const tick=setInterval(()=>{if(!cancelled)msg(stText+' ('+Math.round((Date.now()-t0)/1000)+' s)',true);},400);msg(stText,true);
+  const cancelP=new Promise(r=>{cancelFn=r;});
   try{
-    const nr=await openTransport(code);
+    const nr=await Promise.race([openTransport(code,t=>{stText=t;},n=>{pendingNet=n;}),cancelP.then(()=>{throw {code:'cancelled'};})]);
+    if(cancelled){try{nr.leave();}catch(_){}return;}
     S.nr=nr;S.code=code;S.jt=Date.now();S.tm=-2;S.mode='room';S.connected=true;
     nr.onConnection(c=>{S.connected=c;},()=>{});
     nr.onPeers(()=>{},()=>{});
@@ -1169,19 +1184,22 @@ async function enterRoom(){
     await nr.presence({tm:S.tm});
     G={ph:'lobby',t:0,sc:[0,0],tl:MATCH_TIME,ot:0,ep:0,last:-1,win:-1,b:[W/2,H-BR,0,0]};lastGObj=null;
     readNet(performance.now());spawnMe();
-    el.menu.style.display='none';bannerKey='';el.banner.innerHTML='';lobbySig='';pillSig='';
+    el.menu.style.display='none';bannerKey='';el.banner.innerHTML='';lobbySig='';pillSig='';msg('');
     $('#bLeave').textContent='Esci';
     if(S.tm===-1)toast('Stanza piena: sei spettatore');
   }catch(e){
     if(S.nr){try{S.nr.leave();}catch(_){}}
     S.mode='menu';S.nr=null;S.tm=-1;
     const c=e&&e.code;
-    msg(c==='no_room'?'Multiplayer non disponibile in questa vista: la stanza condivisa funziona solo per chi è invitato o fa parte della tua organizzazione. Prova l\'allenamento.'
+    if(cancelled){msg('Annullato.');return;}
+    const link=e&&e.stage==='link';
+    msg(link?'Ho trovato la stanza ma il collegamento diretto con l\'host non si apre: probabilmente una delle due reti blocca WebRTC. Serve un server TURN (vedi README e config.js). Prova intanto da un\'altra rete, per esempio il telefono.'
+      :c==='no_room'?'Multiplayer non disponibile in questa vista: la stanza condivisa funziona solo per chi è invitato o fa parte della tua organizzazione. Prova l\'allenamento.'
       :c==='no_peerjs'?'Libreria di rete non caricata. Controlla la connessione e ricarica la pagina.'
-      :(c==='network'||c==='server-error'||c==='socket-error'||c==='socket-closed'||c==='timeout')?'Impossibile contattare il server di connessione. Controlla internet e riprova.'
+      :(c==='network'||c==='server-error'||c==='socket-error'||c==='socket-closed'||c==='timeout')?'Non riesco a contattare il server di connessione PeerJS: a volte è lento o bloccato da alcune reti. Riprova tra poco o prova da un\'altra rete.'
       :c==='peer-unavailable'||c==='conn'?'Non riesco a collegarmi alla stanza (rete o firewall bloccano la connessione diretta). Riprova.'
       :'Impossibile entrare nella stanza ('+(c||'errore')+'). Riprova.');
-  }finally{joining=false;$('#bJoin').disabled=false;}
+  }finally{clearInterval(tick);joining=false;$('#bJoin').disabled=false;$('#bCancel').style.display='none';}
 }
 async function leaveAll(){
   const nr=S.nr;S.nr=null;S.mode='menu';S.tm=-1;remote.clear();padSeen.clear();lastGObj=null;
@@ -1192,6 +1210,7 @@ async function leaveAll(){
 }
 $('#bJoin').onclick=enterRoom;
 $('#bSolo').onclick=enterSolo;
+$('#bCancel').onclick=()=>{cancelled=true;try{if(pendingNet)pendingNet.leave();}catch(e){}if(cancelFn)cancelFn();};
 $('#bDice').onclick=()=>{$('#inCode').value=randCode();};
 $('#bLeave').onclick=leaveAll;
 $('#bCam').onclick=toggleCam;

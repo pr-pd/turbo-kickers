@@ -26,22 +26,34 @@ Comandi: frecce o A/D guida e ruota in aria · Spazio/W/↑ salta (doppio salto,
 - Se l'host esce o perde la connessione, i giocatori rimasti si contendono lo stesso ID: il primo che lo ottiene diventa il nuovo host e la partita prosegue con lo stesso punteggio.
 - Il server di segnalazione serve solo a far incontrare i browser all'inizio. Il traffico di gioco passa direttamente tra i giocatori.
 
-## Se qualcuno non riesce a collegarsi
+## Se qualcuno resta bloccato su "Connessione alla stanza"
 
-Con alcune reti (reti aziendali, certe connessioni mobili) la connessione diretta non è possibile senza un server di inoltro (TURN).
-Apri `config.js`, togli i commenti e inserisci un tuo server TURN (per esempio uno gratuito/economico di un provider, oppure `coturn`):
+Durante l'ingresso il gioco mostra il passaggio in corso e i secondi trascorsi, e dopo pochi secondi spiega cosa non va. C'è anche il pulsante **Annulla**.
+
+**1. Tutti devono usare la stessa versione.** Il gioco su claude.ai e quello su GitHub Pages usano reti diverse e *non si vedono tra loro*. Se uno è dentro da claude.ai e l'altro dall'indirizzo GitHub, il secondo resta in attesa. Usate tutti l'indirizzo GitHub.
+
+**2. "Contatto il server di connessione…" non va avanti.** Il server pubblico di PeerJS (`0.peerjs.com`) è gratuito e senza garanzie: a volte è lento o irraggiungibile, e alcune reti lo bloccano. Prova più tardi o da un'altra rete (per esempio l'hotspot del telefono). Per non dipendere da lui puoi usarne uno tuo, gratis su Render, Fly.io o Railway: avvia `npx peerjs --port 9000` (oppure l'immagine Docker `peerjs/peerjs-server`) e indicalo in `config.js`:
+
+```js
+window.TK_NET = {
+  peer: { host: 'tuo-server.onrender.com', port: 443, path: '/', secure: true }
+};
+```
+
+**3. "Collegamento diretto con l'host…" non va avanti.** Il server vi ha messi in contatto ma le due reti non riescono a parlarsi direttamente (NAT restrittivi, reti aziendali, alcune connessioni mobili). Serve un server di inoltro **TURN**. Il modo più semplice è un account gratuito su [metered.ca](https://www.metered.ca/tools/openrelay/) (20 GB al mese gratis): nel pannello vai su *TURN Server → Add Credential → Show ICE Servers Array*, copia l'elenco e incollalo in `config.js`:
 
 ```js
 window.TK_NET = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'turn:turn.example.com:3478', username: 'utente', credential: 'password' }
+    // incolla qui i server TURN che ti dà il provider:
+    { urls: 'turn:NOME-SERVER:80', username: 'UTENTE', credential: 'PASSWORD' },
+    { urls: 'turn:NOME-SERVER:443?transport=tcp', username: 'UTENTE', credential: 'PASSWORD' }
   ]
 };
 ```
 
-Se il server pubblico di PeerJS fosse lento o irraggiungibile puoi usarne uno tuo (`npx peerjs --port 9000`, oppure su Render/Fly/Railway)
-e indicarlo in `config.js` con `peer: { host: 'tuo-dominio', port: 443, path: '/', secure: true }`.
+Se usi sia un tuo server PeerJS sia TURN, metti `peer` e `iceServers` nello stesso oggetto. Dopo aver modificato `config.js` su GitHub, aspetta circa un minuto e ricarica la pagina (Ctrl+F5).
 
 ## Struttura
 
